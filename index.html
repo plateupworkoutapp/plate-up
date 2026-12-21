@@ -659,8 +659,10 @@ input,textarea,select{font-weight:500}
 .stats b,.hud b{font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 
 /* v70 */
-nav{bottom:max(10px,calc(env(safe-area-inset-bottom,0px) - 16px))}
-.scrim.enter .sheet,.scrim.leave .sheet,.view.enter{will-change:transform,opacity}
+:root{--navb:max(10px,calc(env(safe-area-inset-bottom,0px) - 16px))}
+nav{bottom:var(--navb)}
+.tbar{bottom:calc(var(--navb) + 74px)}
+#rest{bottom:calc(var(--navb) + 76px)}
 button,.btn-red,.btn-blue,.chips button,.seg button,.tog,.pill{transition:transform .22s cubic-bezier(.22,1,.36,1),background-color .25s ease,color .25s ease,border-color .25s ease,opacity .25s ease,box-shadow .25s ease}
 button:active{transform:scale(.97)}
 .sumbar{position:sticky;bottom:calc(-24px - env(safe-area-inset-bottom,0px));display:flex;gap:10px;margin:14px -4px 0;padding:12px 4px calc(12px + env(safe-area-inset-bottom,0px));background:linear-gradient(to top,var(--bg) 78%,transparent);z-index:3}
