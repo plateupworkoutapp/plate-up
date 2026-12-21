@@ -44,6 +44,18 @@ Plate Up is a free workout tracker that runs on any phone. Log your lifts set by
 
 ## Get it on your phone
 
+There are three ways to get Plate Up. Your account and workouts are the same on all of them.
+
+| | Easiest | Works on | Rest-timer notifications and vibration |
+|---|---|---|---|
+| **Web app** | ✅ | iPhone and Android | Only while the app is open |
+| **Android app (APK)** | | Android | ✅ |
+| **iPhone app (IPA)** | | iPhone (needs a computer to install) | ✅ |
+
+All downloads are on the **[Releases page](https://github.com/plateupworkoutapp/plate-up/releases)**.
+
+### Option 1: Web app (recommended)
+
 Plate Up works in your browser, and you can add it to your home screen so it opens like a regular app.
 
 **iPhone (Safari)**
@@ -56,7 +68,28 @@ Plate Up works in your browser, and you can add it to your home screen so it ope
 2. Tap the **⋮** menu.
 3. Tap **Add to Home screen** or **Install app**.
 
-Plate Up updates itself automatically. You never need to reinstall it.
+The web app updates itself automatically. You never need to reinstall it.
+
+### Option 2: Android app (APK)
+
+1. On your Android phone, open the [Releases page](https://github.com/plateupworkoutapp/plate-up/releases) and download the newest **`.apk`** file.
+2. Open the downloaded file.
+3. If Android asks, allow your browser or Files app to **install unknown apps**, then tap **Install**.
+
+Plate Up isn't on the Google Play Store yet, which is why Android shows that warning.
+
+### Option 3: iPhone app (IPA)
+
+Plate Up isn't on the App Store yet, so the iPhone app has to be installed from a computer with a free tool like **[Sideloadly](https://sideloadly.io)** or **[AltStore](https://altstore.io)**.
+
+1. Download the newest **`.ipa`** file from the [Releases page](https://github.com/plateupworkoutapp/plate-up/releases) on your computer.
+2. Install Sideloadly or AltStore and connect your iPhone with a cable.
+3. Drag the `.ipa` into the tool and sign in with your Apple ID when it asks.
+4. On your iPhone, go to **Settings → General → VPN & Device Management** and tap **Trust** for your Apple ID.
+
+With a free Apple ID, apps installed this way stop opening after **7 days** and have to be installed again. AltStore can refresh it for you automatically. If that sounds like a hassle, use the web app instead: it has almost all the same features.
+
+The Android and iPhone apps load the latest version of Plate Up every time they open, so you don't need to reinstall them to get updates.
 
 ---
 
