@@ -2,7 +2,7 @@
 <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#18191c"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Plate Up"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="Plate Up: log every set, keep your streak, earn trophies and train with friends.">
-<script>try{var u=+(JSON.parse(localStorage.getItem('ll_settings')||'{}').uiScale)||95;if(matchMedia('(pointer:coarse)').matches)document.querySelector('meta[name=viewport]').content='width=device-width,initial-scale='+Math.min(1.2,Math.max(.8,u/100))+',viewport-fit=cover'}catch(e){}</script>
+<script>try{var u=+(JSON.parse(localStorage.getItem('ll_settings')||'{}').uiScale)||95;if(matchMedia('(pointer:coarse)').matches){var sc=Math.min(1.2,Math.max(.8,u/100)),pt=matchMedia('(orientation:portrait)').matches,b=pt?Math.min(screen.width,screen.height):Math.max(screen.width,screen.height);document.querySelector('meta[name=viewport]').content='width='+Math.round(b/sc)+',viewport-fit=cover'}}catch(e){}</script>
 <style>:root{padding:env(safe-area-inset-top) 0 0}.gate{min-height:calc(100vh - env(safe-area-inset-top,0px))}[hidden]{display:none!important}img{max-width:100%}</style>
 <title>Plate Up</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2848,7 +2848,9 @@ const ACC={red:'#e2382b',blue:'#2366e0',grn:'#1f9a52',purple:'#7c3aed',orange:'#
 const ACCN={red:'Red',blue:'Blue',grn:'Green',purple:'Purple',orange:'Orange',pink:'Pink'};
 function applyLook(){const r=document.documentElement,t=S.settings.theme||'auto';if(t==='dark'||t==='light')r.dataset.theme=t;else r.removeAttribute('data-theme');
   r.style.setProperty('--acc',ACC[S.settings.accent]||ACC.red);r.classList.toggle('bigtext',!!S.settings.bigText);applyScale()}
-function applyScale(){try{const sc=Math.min(1.2,Math.max(.8,(+S.settings.uiScale||95)/100));if(!matchMedia('(pointer:coarse)').matches)return;const m=document.querySelector('meta[name=viewport]');if(!m)return;const v='width=device-width,initial-scale='+sc+',viewport-fit=cover';if(m.content!==v)m.content=v}catch(e){}}
+function applyScale(){try{const sc=Math.min(1.2,Math.max(.8,(+S.settings.uiScale||95)/100));if(!matchMedia('(pointer:coarse)').matches)return;const m=document.querySelector('meta[name=viewport]');if(!m)return;
+  const a=screen.width,b=screen.height,port=matchMedia('(orientation:portrait)').matches,base=port?Math.min(a,b):Math.max(a,b),v='width='+Math.round(base/sc)+',viewport-fit=cover';if(m.content!==v)m.content=v;
+  if(!window.__scl){window.__scl=1;matchMedia('(orientation:portrait)').addEventListener('change',()=>applyScale())}}catch(e){}}
 /* goal */
 function goalCard(){const g=+S.settings.goal||0;if(!g)return '';const mon=weekMon().getTime(),n=new Set(S.workouts.filter(w=>w.date>=mon).map(w=>dayKey(w.date))).size,pct=Math.min(1,n/g),C=2*Math.PI*30,hit=n>=g;
   return `<div class="card goal"><svg viewBox="0 0 72 72" width="76" height="76" role="img" aria-label="${n} of ${g} workout days this week"><circle cx="36" cy="36" r="30" fill="none" stroke="var(--soft)" stroke-width="8"/><circle cx="36" cy="36" r="30" fill="none" stroke="${hit?'var(--grn)':'var(--acc,var(--red))'}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C*(1-pct)).toFixed(2)}" transform="rotate(-90 36 36)"/><text x="36" y="42" text-anchor="middle" font-weight="900" font-size="18" fill="var(--ink)">${n}/${g}</text></svg>
