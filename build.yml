@@ -1,0 +1,83 @@
+name: Build PWA and Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  # 1. Deploy live PWA to GitHub Pages
+  deploy-web:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare web folder
+        run: |
+          mkdir -p www
+          rsync -a --exclude='www' --exclude='.git' --exclude='.github' --exclude='firestore.rules' --exclude='README.txt' ./ www/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+          path: www
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # 2. Build Auto-Updating Android APK
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Wrap with Capacitor & Build APK
+        run: |
+          mkdir -p www
+          rsync -a --exclude='www' --exclude='.git' --exclude='.github' --exclude='firestore.rules' --exclude='README.txt' ./ www/
+          npm init -y
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/local-notifications@7 @capacitor/haptics@7 @capacitor-community/keep-awake@7.1.0
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.plateup.app",
+            "appName": "Plate Up",
+            "webDir": "www",
+            "server": {
+              "url": "https://plateupworkoutapp.github.io/plate-up/"
+            }
+          }
+          EOF
+          npx cap add android
+          npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  # 3. Publish the Android APK to GitHub Releases
+  publish-release:
+    needs: [build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Release v1.0.${{ github.run_number }}
+          files: |
+            android-apk/*
