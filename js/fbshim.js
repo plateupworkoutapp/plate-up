@@ -14,18 +14,24 @@ try{fs.settings({experimentalAutoDetectLongPolling:true,merge:true})}catch(e){}
 try{fs.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}
 const mapErr=e=>{const c=e&&e.code;return {code:c||'unavailable',message:(e&&e.message)||''}};
 const wrapP=p=>p.catch(e=>{throw mapErr(e)});
+/* ask to hear when saved data is confirmed as current, even if nothing changed; skip events that change nothing else */
+const watch=(ref,next,err)=>{let first=true,cache,last;return ref.onSnapshot({includeMetadataChanges:true},snap=>{
+  const c=snap.metadata.fromCache,j=snap.docs?null:JSON.stringify(snap.exists?snap.data():null);
+  const changed=snap.docs?snap.docChanges().length>0:j!==last;
+  if(!first&&!changed&&c===cache)return;
+  first=false;cache=c;last=j;next(snap)},e=>err&&err(mapErr(e)))};
 const docApi=path=>{const r=fs.doc(path);return {
   id:r.id,path,
   get:()=>wrapP(r.get()),
   set:d=>wrapP(r.set(d)),
   update:d=>wrapP(r.update(d)),
   delete:()=>wrapP(r.delete()),
-  onSnapshot:(next,err)=>r.onSnapshot(next,e=>err&&err(mapErr(e))),
+  onSnapshot:(next,err)=>watch(r,next,err),
   collection:p=>colApi(path+'/'+p)}};
 const colApi=path=>{const c=fs.collection(path);return {
   path,doc:id=>docApi(path+'/'+(id||c.doc().id)),
   get:()=>wrapP(c.get()),
-  onSnapshot:(next,err)=>c.onSnapshot(next,e=>err&&err(mapErr(e)))}};
+  onSnapshot:(next,err)=>watch(c,next,err)}};
 const db={doc:docApi,collection:colApi};
 let ownerP=null;
 const isOwner=()=>{if(!auth.currentUser)return Promise.resolve(false);

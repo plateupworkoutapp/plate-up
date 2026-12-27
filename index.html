@@ -808,6 +808,14 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 /* iPhones zoom the whole page when a text box under 16px is tapped: never go below that */
 input,select,textarea{font-size:max(16px,calc(var(--u)*16))}
 .pill input,html.bigtext input{font-size:max(16px,calc(var(--u)*18))}.pksearch input{font-size:max(16px,calc(var(--u)*17))}html.bigtext .pill input{font-size:max(16px,calc(var(--u)*21))}.pkf select{font-size:16px}
+/* iPhone home screen app: iOS lays short pages out one status bar too short, which lifts the bottom bars. Making the page itself full height stops that */
+@media (display-mode:standalone){
+html{min-height:min(100lvh,calc(100% + env(safe-area-inset-top,0px)))}
+/* iOS blurs roughly the first 90 points under the clock: start below it */
+.whead{padding-top:max(calc(var(--u)*14),env(safe-area-inset-top,0px) + min(28px,env(safe-area-inset-top,0px)))}
+.hero{padding-top:calc(env(safe-area-inset-top,0px) + max(calc(var(--u)*22),min(28px,env(safe-area-inset-top,0px))))}
+.sheet{max-height:calc(100% - max(28px,env(safe-area-inset-top,0px) + 24px))}.sheet.full{height:calc(100% - max(28px,env(safe-area-inset-top,0px) + 24px))}
+}
 html.lock,html.lock body{overflow:hidden;overscroll-behavior:none}
 </style>
 
