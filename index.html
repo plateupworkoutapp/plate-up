@@ -1885,7 +1885,7 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 function resync(){
   if(!S.cloud||!navigator.onLine||!dirty.size)return;
   for(const k of [...dirty]){
-    if(k==='profile'&&S.profile)queue(k,()=>S.db.doc('profiles/'+S.me).set(clone(S.profile)));
+    if(k==='profile'&&S.profile)queue(k,()=>S.db.doc('profiles/'+S.me).set(publicBody(S.profile)));
     else if(k==='settings')queue(k,()=>S.db.doc(base()+'/settings').set(clone(S.settings)));
     else if(k==='current')queue(k,()=>S.db.doc(base()+'/current').set(S.current?clone(S.current):{empty:true,t:Date.now(),by:TAB}));
     else if(k==='t'+S.me)queue(k,()=>S.db.doc('tickets/'+S.me).set({list:clone(S.myT)}));
@@ -1912,7 +1912,7 @@ const base=()=>'data/users/'+S.me;
 function saveProfile(patch){
   S.profile={...S.profile,...patch,updated:Date.now()};
   persistLocal();if(!S.cloud)return;
-  const body=JSON.parse(JSON.stringify(S.profile));
+  const body=publicBody(S.profile);if(body.vis==='friends'||patch.recent)saveFeed();
   S.pw=(S.pw||0)+1;
   return queue('profile',()=>S.db.doc('profiles/'+S.me).set(body)).finally(()=>S.pw--);
 }
@@ -1985,7 +1985,8 @@ const myBanReq=id=>S.banReqs.find(r=>r.uid===id);
 const banActive=(d,id)=>d.ids.includes(id)&&!(d.until[id]&&d.until[id]<Date.now());
 function applyBans(){S.bans=S.bansDoc.ids.filter(id=>banActive(S.bansDoc,id))}
 function putBans(d){const ids=[...new Set(d.ids)].filter(id=>banActive(d,id)).slice(0,500),until={},info={};ids.forEach(id=>{if(d.until[id])until[id]=d.until[id];if(d.info[id])info[id]=d.info[id]});
-  const doc={ids,until,info};S.bansDoc=doc;applyBans();queue('bans',()=>S.db.doc('admin/bans').set(doc))}
+  const doc={ids,until,info};S.bansDoc=doc;applyBans();
+  if(window.FB_MODE){queue('baninfo',()=>S.db.doc('admin/baninfo').set({info}));queue('bans',()=>S.db.doc('admin/bans').set({ids,until}))}else queue('bans',()=>S.db.doc('admin/bans').set(doc))}
 const banLeft=id=>{const u=S.bansDoc.until[id];if(!u)return 'Permanent';const d=Math.max(1,Math.ceil((u-Date.now())/864e5));return `Until ${new Date(u).toLocaleDateString()} (${d} day${d>1?'s':''} left)`};
 const pendingLvls=()=>S.owner?S.lvlReqs.length:0;
 const myLvlReq=id=>S.lvlReqs.find(r=>r.uid===id);
@@ -2056,7 +2057,7 @@ function relBtn(id,wide){const r=relOf(id),w=wide?' btn-wide':'',st=wide?'':' st
   return `<button class="btn-blue${w}" data-a="follow" data-id="${esc(id)}"${st}>Add friend</button>`}
 function shownStreak(id,p){const f=S.fixes[id];if(f&&f.day===dayKey(Date.now()))return f.n;return p?.stats?.streak||0}
 let allTsub=false;
-function subAllTickets(){if(allTsub||!S.db)return;allTsub=true;S.db.collection('tickets').onSnapshot(snap=>{const m={};snap.docs.forEach(d=>{const l=d.data().list;if(Array.isArray(l))m[d.id]=JSON.parse(JSON.stringify(l))});S.allT=m;if(ready)softRender()},()=>{allTsub=false})}
+function subAllTickets(){if(allTsub||!S.db)return;allTsub=true;S.db.collection('tickets').onSnapshot(snap=>{const m={};snap.docs.forEach(d=>{const l=d.data().list;if(Array.isArray(l))m[d.id]=cleanTickets(l)});S.allT=m;if(ready)softRender()},()=>{allTsub=false})}
 let rolesLoaded=false;
 function ensureOwnerRole(){if(S.owner&&rolesLoaded&&S.roles.owner!==S.me){const r={owner:S.me,admins:(S.roles.admins||[]).filter(x=>x!==S.me)};S.roles=r;queue('roles',()=>S.db.doc('admin/roles').set(r))}}
 const b64=u=>btoa(String.fromCharCode(...new Uint8Array(u)));
@@ -2073,6 +2074,44 @@ function putTickets(uid,list){
   if(uid===S.me){S.myT=list;cacheNow()}if(allTsub)S.allT={...S.allT,[uid]:list};
   queue('t'+uid,()=>S.db.doc('tickets/'+uid).set({list:JSON.parse(JSON.stringify(list))}));
 }
+/* Everything other people can write is rebuilt field by field before it is used: numbers become numbers, text becomes text, anything else is dropped. */
+const cN=(v,lo,hi)=>{v=typeof v==='number'||typeof v==='string'?+v:0;return Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):0};
+const cT=(v,n)=>typeof v==='string'?v.slice(0,n):'';
+const cL=(v,n)=>Array.isArray(v)?v.slice(0,n):[];
+const cO=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
+const cIds=(v,n)=>cL(v,n).filter(x=>typeof x==='string'&&x.length<=128);
+const cMap=(v,n,f)=>{const o={};for(const [k,x] of Object.entries(cO(v)).slice(0,n)){if(k.length>200||k==='__proto__')continue;const y=f(x);if(y!=null)o[k]=y}return o};
+const cRecent=v=>cL(v,12).filter(w=>w&&typeof w==='object').map(w=>({id:cT(w.id,60),date:cN(w.date,0,4e12),u:w.u==='kg'?'kg':'lb',vol:cN(w.vol,0,1e8),name:cT(w.name,30),dur:Math.round(cN(w.dur,0,600)),
+  ex:cL(w.ex,60).filter(e=>e&&typeof e==='object').map(e=>({n:cT(e.n,80),sets:cL(e.sets,60).filter(x=>x&&typeof x==='object').map(x=>Array.isArray(x)?{w:cN(x[0],0,1e5),r:cN(x[1],0,1e5)}:{w:cN(x.w,0,1e5),r:cN(x.r,0,1e5)})}))}));
+const cRecords=v=>cL(v,10).filter(r=>r&&typeof r==='object').map(r=>Array.isArray(r)?{n:cT(r[0],60),v:cN(r[1],0,1e6)}:{n:cT(r.n,60),v:cN(r.v,0,1e6)}).filter(r=>r.n);
+function cleanProfile(p){
+  p=cO(p);const st=cO(p.stats),o={username:cT(p.username,20).replace(/[^a-zA-Z0-9_]/g,''),bio:cT(p.bio,120),color:cT(p.color,12)||'red',badge:p.badge==='girl'?'girl':'bro',badgeColor:cT(p.badgeColor,12),
+    pinned:cIds(p.pinned,20),following:cIds(p.following,200),blocked:cIds(p.blocked,1000),declined:cIds(p.declined,1000),
+    bumps:cMap(p.bumps,300,x=>cN(x,0,4e12)),reacts:cMap(p.reacts,300,x=>typeof x==='string'?x.slice(0,16):null),
+    cmts:cMap(p.cmts,300,c=>c&&typeof c==='object'&&typeof c.t==='string'?{k:cT(c.k,200),t:c.t.slice(0,140),at:cN(c.at,0,4e12)}:null),
+    created:cN(p.created,0,4e12),updated:cN(p.updated,0,4e12),
+    stats:{count:Math.round(cN(st.count,0,1e5)),streak:Math.round(cN(st.streak,0,36500)),maxStreak:Math.round(cN(st.maxStreak,0,36500)),level:Math.max(1,Math.round(cN(st.level,1,1000))),xp:Math.round(cN(st.xp,0,1e9)),vol:Math.round(cN(st.vol,0,1e10)),prs:Math.round(cN(st.prs,0,1e5))},
+    recent:cRecent(p.recent),records:cRecords(p.records)};
+  o.uname=o.username.toLowerCase();
+  if(['all','friends','me'].includes(p.vis))o.vis=p.vis;
+  for(const k of ['unlisted','noSocial','noFeed','noChal','noMus'])if(typeof p[k]==='boolean')o[k]=p[k];
+  if(['owner','admin','bro','girl'].includes(p.ownerBadge))o.ownerBadge=p.ownerBadge;
+  if(typeof p.photo==='string')o.photo=p.photo.slice(0,100);
+  if(typeof p.photoData==='string'&&p.photoData.length<200000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.photoData))o.photoData=p.photoData;
+  return o}
+const cleanTickets=l=>cL(l,15).filter(t=>t&&typeof t==='object'&&Array.isArray(t.msgs)).map(t=>({id:cT(t.id,60),subj:cT(t.subj,200),cat:cT(t.cat,40),status:t.status==='open'?'open':'closed',at:cN(t.at,0,4e12),
+  msgs:cL(t.msgs,25).filter(m=>m&&typeof m==='object').map(m=>({by:m.by==='a'?'a':'u',t:cT(m.t,4000),at:cN(m.at,0,4e12)}))}));
+/* "Friends only" workouts are kept in their own document that only friends may read, never in the public profile. */
+const feedSubs={};S.feeds={};
+const splitFeed=()=>!!(window.FB_MODE&&S.cloud);
+function publicBody(p){const b=JSON.parse(JSON.stringify(p));if(splitFeed()&&b.vis==='friends'){b.recent=[];b.records=[]}return b}
+let feedT;function saveFeed(){if(!splitFeed()||!S.profile)return;clearTimeout(feedT);feedT=setTimeout(()=>{const d=S.db.doc('feeds/'+S.me);
+  if(S.profile?.vis==='friends'){const x=publicSummary();d.set(JSON.parse(JSON.stringify({recent:x.recent,records:x.records}))).catch(()=>{})}else d.delete().catch(()=>{})},300)}
+function syncFeeds(){if(!splitFeed())return;
+  const want=new Set(Object.keys(S.profiles).filter(id=>id!==S.me&&S.profiles[id].vis==='friends'&&isFriend(id)));
+  for(const id of Object.keys(feedSubs))if(!want.has(id)){try{feedSubs[id]()}catch(e){}delete feedSubs[id];delete S.feeds[id]}
+  for(const id of want){if(!feedSubs[id])feedSubs[id]=S.db.doc('feeds/'+id).onSnapshot(sn=>{const v=sn.exists?sn.data():{};S.feeds[id]={recent:cRecent(v.recent),records:cRecords(v.records)};if(S.profiles[id])Object.assign(S.profiles[id],S.feeds[id]);if(ready)softRender()},()=>{delete feedSubs[id];delete S.feeds[id]});
+    if(S.feeds[id])Object.assign(S.profiles[id],S.feeds[id])}}
 const ticketsOf=uid=>JSON.parse(JSON.stringify(uid===S.me?S.myT:(S.allT[uid]||[])));
 function enter(){
   const sess=ls.get('ll_session',null);
@@ -2086,26 +2125,28 @@ function startCloud(){
   dirty=new Set(ls.get('ll_dirty_'+S.me,[]));
   const cached=ls.get('ll_cache_'+S.me,null);
   if(cached?.profile){S.profile=cached.profile;S.workouts=cached.workouts||[];S.current=cached.current||null;S.settings={...S.settings,...(cached.settings||{})};S.myT=cached.myT||[];entered=true;enter()}
-  const go=()=>{if(ready||!(gotP&&gotU))return;ready=true;clearTimeout(t);S.note='';if(!entered){entered=true;enter()}else softRender();syncStreak();resync()};
+  const go=()=>{if(ready||!(gotP&&gotU))return;ready=true;clearTimeout(t);S.note='';if(!entered){entered=true;enter()}else softRender();syncStreak();resync();if(splitFeed()&&S.profile?.vis==='friends'&&S.profiles[S.me]?.recent?.length)saveProfile(publicSummary())};
   const t=setTimeout(()=>{if(!ready){S.note=navigator.onLine?'Your saved data is taking a while to load, so what you see may be out of date.':'You’re offline. Showing what’s saved on this device.';if(!entered){entered=true;enter()}else render()}},10000);
   const fail=()=>{S.note='Lost the connection to your saved data. Changes may not save until you reopen the app.';render()};
   S.db.collection('profiles').onSnapshot(snap=>{
-    const m={};snap.docs.forEach(d=>{m[d.id]=d.data()});S.profiles=m;
+    const m={};snap.docs.forEach(d=>{const p=cleanProfile(d.data());if(d.id===S.me||validName(p.username))m[d.id]=p});S.profiles=m;
     if(!S.pw&&!dirty.has('profile')){
       if(m[S.me])S.profile=JSON.parse(JSON.stringify(m[S.me]));
       else if(!snap.metadata.fromCache&&S.profile&&gotP){S.profile=null;if(S.mode==='app')S.mode='gate'}
     }
+    syncFeeds();
     if(!snap.metadata.fromCache){gotP=true;go()}
     if(entered)softRender();
   },fail);
   S.db.doc('admin/levels').onSnapshot(snap=>{S.lvlFix=snap.exists?JSON.parse(JSON.stringify(snap.data().map||{})):{};if(entered){syncStreak();softRender()}},()=>{});
-  S.db.doc('admin/streaks').onSnapshot(snap=>{const m=snap.exists?snap.data().map||{}:{};S.fixes=JSON.parse(JSON.stringify(m));if(entered){syncStreak();softRender()}},()=>{});
-  S.db.doc('tickets/'+S.me).onSnapshot(snap=>{if(dirty.has('t'+S.me))return;S.myT=snap.exists&&Array.isArray(snap.data().list)?JSON.parse(JSON.stringify(snap.data().list)):[];if(entered)softRender()},()=>{});
+  S.db.doc('admin/streaks').onSnapshot(snap=>{const m=snap.exists?snap.data().map||{}:{};S.fixes=cMap(m,5000,x=>x&&typeof x==='object'?{n:Math.round(cN(x.n,0,36500)),day:x.day,at:cN(x.at,0,4e12)}:null);if(entered){syncStreak();softRender()}},()=>{});
+  S.db.doc('tickets/'+S.me).onSnapshot(snap=>{if(dirty.has('t'+S.me))return;S.myT=snap.exists?cleanTickets(snap.data().list):[];if(entered)softRender()},()=>{});
   S.user.isOwner().then(o=>{if(!o)return;S.owner=true;subAllTickets();subBanReqs(true);subLvlReqs(true);ensureOwnerRole()});
   S.db.doc('admin/roles').onSnapshot(snap=>{const v=snap.exists?snap.data():{};S.roles={owner:typeof v.owner==='string'?v.owner:null,admins:Array.isArray(v.admins)?v.admins.filter(x=>typeof x==='string'):[]};if(!snap.metadata.fromCache){rolesLoaded=true;ensureOwnerRole()}if(S.roles.admins.includes(S.me)){subAllTickets();subBanReqs(false);subLvlReqs(false)}if(ready)softRender()},()=>{});
-  S.db.doc('admin/hidden').onSnapshot(snap=>{S.hidden=snap.exists&&Array.isArray(snap.data().keys)?[...snap.data().keys]:[];if(ready)softRender()},()=>{});
-  S.db.doc('admin/trophies').onSnapshot(snap=>{S.grants=snap.exists?JSON.parse(JSON.stringify(snap.data().map||{})):{};if(ready)softRender()},()=>{});
-  S.db.doc('admin/bans').onSnapshot(snap=>{const v=snap.exists?snap.data():{};S.bansDoc={ids:Array.isArray(v.ids)?v.ids.filter(x=>typeof x==='string'):[],until:{...(v.until||{})},info:{...(v.info||{})}};applyBans();if(entered)softRender()},()=>{});
+  S.db.doc('admin/hidden').onSnapshot(snap=>{S.hidden=snap.exists?cIds(snap.data().keys,500):[];if(ready)softRender()},()=>{});
+  S.db.doc('admin/trophies').onSnapshot(snap=>{S.grants=snap.exists?cMap(snap.data().map,5000,x=>Array.isArray(x)?cIds(x,200):null):{};if(ready)softRender()},()=>{});
+  S.db.doc('admin/bans').onSnapshot(snap=>{const v=snap.exists?snap.data():{};S.bansDoc={ids:Array.isArray(v.ids)?v.ids.filter(x=>typeof x==='string'):[],until:{...(v.until||{})},info:{...(v.info||{}),...(S.banInfo||{})}};applyBans();if(entered)softRender()},()=>{});
+  if(window.FB_MODE)S.user.isOwner().then(o=>{if(o)S.db.doc('admin/baninfo').onSnapshot(sn=>{S.banInfo=sn.exists?JSON.parse(JSON.stringify(sn.data().info||{})):{};S.bansDoc.info={...S.bansDoc.info,...S.banInfo};if(entered)softRender()},()=>{})});
   S.db.collection(base()).onSnapshot(snap=>{
     const ws=[];
     for(const d of snap.docs){const v=d.data();
@@ -3059,7 +3100,7 @@ async function acctSubmit(){const m=S.sheet?.m,A=window.FB_ACCOUNT;S.formErr='';
       S.acBusy=true;S.keepScroll=true;render();if(A)await A.reauth(v('#acCur'));await deleteMyAccount();return}
   }catch(e){S.acBusy=false;S.formErr=e?.message||'Something went wrong. Try again.';S.keepScroll=true;render()}}
 async function deleteMyAccount(){toast('Deleting your account…');
-  if(S.cloud&&S.db){const d=S.db,ops=[d.doc('profiles/'+S.me).delete(),d.doc(base()+'/settings').delete(),d.doc(base()+'/current').delete(),d.doc('tickets/'+S.me).delete()];
+  if(S.cloud&&S.db){const d=S.db,ops=[...(splitFeed()?[d.doc('feeds/'+S.me).delete()]:[]),d.doc('profiles/'+S.me).delete(),d.doc(base()+'/settings').delete(),d.doc(base()+'/current').delete(),d.doc('tickets/'+S.me).delete()];
     for(const w of S.workouts)ops.push(d.doc(base()+'/w-'+w.id).delete());
     if(okId(S.profile?.photo)&&S.assets)ops.push(S.assets.delete(S.profile.photo));
     await Promise.allSettled(ops.map(o=>Promise.race([o,new Promise(r=>setTimeout(r,8000))])))}
