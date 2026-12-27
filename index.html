@@ -2000,7 +2000,7 @@ function setLevel(id,n){
   const old=S.lvlFix[id]?.off||0,pub=id===S.me?ctxStats(S.workouts,S.profile).xp:(S.profiles[id]?.stats?.xp||0),base=pub-old;
   const m={...S.lvlFix,[id]:{off:xpAt(n)-base,lvl:n,at:Date.now()}};S.lvlFix=m;queue('lvls',()=>S.db.doc('admin/levels').set({map:m}));
   if(id===S.me)syncStreak();
-  else{const p=S.profiles[id];if(p){const body=JSON.parse(JSON.stringify(p));body.stats={...(body.stats||{}),xp:xpAt(n),level:n};queue('adm'+id,()=>S.db.doc('profiles/'+id).set(body))}}
+  else{const p=S.profiles[id];if(p){const body=JSON.parse(JSON.stringify(p));body.stats={...(body.stats||{}),xp:xpAt(n),level:n};if(lean())p.stats=body.stats;queue('adm'+id,()=>lean()?S.db.doc('profiles/'+id).update({'stats.xp':xpAt(n),'stats.level':n}):S.db.doc('profiles/'+id).set(body))}}
   return n}
 let banSub=0;
 function subBanReqs(all){if(banSub>=(all?2:1)||!S.db)return;banSub=all?2:1;
@@ -2112,6 +2112,44 @@ function syncFeeds(){if(!splitFeed())return;
   for(const id of Object.keys(feedSubs))if(!want.has(id)){try{feedSubs[id]()}catch(e){}delete feedSubs[id];delete S.feeds[id]}
   for(const id of want){if(!feedSubs[id])feedSubs[id]=S.db.doc('feeds/'+id).onSnapshot(sn=>{const v=sn.exists?sn.data():{};S.feeds[id]={recent:cRecent(v.recent),records:cRecords(v.records)};if(S.profiles[id])Object.assign(S.profiles[id],S.feeds[id]);if(ready)softRender()},()=>{delete feedSubs[id];delete S.feeds[id]});
     if(S.feeds[id])Object.assign(S.profiles[id],S.feeds[id])}}
+/* ---------- only load the people this screen needs ----------
+   Live: you, and everyone who added you (that covers all your friends and requests). Anyone else is looked up when a screen shows them and kept for a while. */
+const lean=()=>!!(window.FB_MODE&&S.cloud);
+const PX={};let pSelf=null,pFol={};const pTry={};let pBusy=false;
+function mergeProfiles(){const m={};for(const k in PX)m[k]={...PX[k]};for(const k in pFol)m[k]={...pFol[k]};if(pSelf)m[S.me]={...pSelf};S.profiles=m;syncFeeds()}
+function putFound(docs){let n=0;for(const d of docs){if(d.id===S.me)continue;const p=cleanProfile(d.data());if(validName(p.username)){PX[d.id]=p;n++}}
+  const ks=Object.keys(PX);if(ks.length>400)for(const k of ks.slice(0,ks.length-400))delete PX[k];mergeProfiles();return n}
+function foundRender(){const t=document.activeElement;
+  if(t?.id==='admQ'){const l=$('#admList');if(l)l.innerHTML=admListHtml();return}
+  if(t?.id==='fQ'){const pos=t.selectionStart;S.keepScroll=true;render();const n=$('#fQ');if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}}return}
+  S.keepScroll=true;softRender()}
+/* which people does what is on screen right now need? */
+function wantedIds(){const sh=S.sheet,w=new Set(myFol());
+  if(sh?.k==='user'){w.add(sh.id);cIds(S.profiles[sh.id]?.following,30).forEach(x=>w.add(x))}
+  else if(sh?.id&&S.cloud&&['bandur','banreq','lvlset','lvlreq','streak','grant'].includes(sh.k))w.add(sh.id);
+  if(sh?.k==='settings'||sh?.k==='blocked')(S.profile?.blocked||[]).slice(0,60).forEach(x=>w.add(x));
+  if(sh?.k==='cmts'&&sh.owner)w.add(sh.owner);
+  if(isAdmin()&&(sh?.k==='admin'||sh?.k==='atickets'||sh?.k==='ticket')){Object.keys(S.allT).slice(0,100).forEach(x=>w.add(x));S.banReqs.forEach(r=>w.add(r.uid));S.lvlReqs.forEach(r=>w.add(r.uid))}
+  return [...w].filter(id=>typeof id==='string'&&id&&!id.includes('/')&&id!==S.me&&!S.profiles[id]&&!(pTry[id]>Date.now()-6e5))}
+function fetchWanted(){if(!lean()||!ready||pBusy||S.mode!=='app')return;const ids=wantedIds().slice(0,90);if(!ids.length)return;
+  ids.forEach(id=>pTry[id]=Date.now());pBusy=true;const chunks=[];for(let i=0;i<ids.length;i+=30)chunks.push(ids.slice(i,i+30));
+  Promise.all(chunks.map(c=>S.db.collection('profiles').where('__name__','in',c).get())).then(r=>{pBusy=false;if(putFound(r.flatMap(x=>x.docs)))foundRender()}).catch(()=>{pBusy=false;ids.forEach(id=>pTry[id]=Date.now()-54e4)})}
+/* open someone's profile: show what we have, then refresh it if it isn't live */
+function freshProfile(id){if(!lean()||id===S.me||pFol[id])return;S.db.doc('profiles/'+id).get().then(d=>{if(d.exists){if(putFound([d]))foundRender()}else{delete PX[id];mergeProfiles()}}).catch(()=>{})}
+/* username search: asks for names that start with what was typed */
+const qDone=new Map();
+function findPeople(q){q=q.trim().toLowerCase();if(!lean()||q.length<2||!/^[a-z0-9_]+$/.test(q)||qDone.get(q)>Date.now()-6e4)return;qDone.set(q,Date.now());
+  S.db.collection('profiles').where('uname','>=',q).where('uname','<=',q+'\uf8ff').limit(10).get().then(r=>{if(putFound(r.docs))foundRender()}).catch(()=>qDone.delete(q))}
+/* suggestions: friends of friends, plus a few new people, once per visit */
+let sugDone=false;
+function loadSuggestions(){if(!lean()||sugDone||!ready)return;sugDone=true;const mine=new Set([S.me,...myFol()]),c=new Set();
+  for(const f of friendIds())for(const x of (S.profiles[f]?.following||[]))if(!mine.has(x)&&!S.profiles[x]&&!x.includes('/'))c.add(x);
+  const ids=[...c].sort(()=>Math.random()-.5).slice(0,12),jobs=[S.db.collection('profiles').orderBy('created','desc').limit(8).get()];
+  if(ids.length)jobs.push(S.db.collection('profiles').where('__name__','in',ids).get());
+  Promise.all(jobs).then(r=>{if(putFound(r.flatMap(x=>x.docs)))foundRender()}).catch(()=>{sugDone=false})}
+let admDone=0;
+function loadAccounts(){if(!lean()||!isAdmin()||admDone>Date.now()-3e5)return;admDone=Date.now();S.db.collection('profiles').orderBy('created','desc').limit(60).get().then(r=>{putFound(r.docs);foundRender()}).catch(()=>{admDone=0})}
+async function takenOnline(n){if(!lean())return false;try{const r=await S.db.collection('profiles').where('uname','==',n.toLowerCase()).limit(2).get();return r.docs.some(d=>d.id!==S.me)}catch(e){return false}}
 const ticketsOf=uid=>JSON.parse(JSON.stringify(uid===S.me?S.myT:(S.allT[uid]||[])));
 function enter(){
   const sess=ls.get('ll_session',null);
@@ -2128,6 +2166,21 @@ function startCloud(){
   const go=()=>{if(ready||!(gotP&&gotU))return;ready=true;clearTimeout(t);S.note='';if(!entered){entered=true;enter()}else softRender();syncStreak();resync();if(splitFeed()&&S.profile?.vis==='friends'&&S.profiles[S.me]?.recent?.length)saveProfile(publicSummary())};
   const t=setTimeout(()=>{if(!ready){S.note=navigator.onLine?'Your saved data is taking a while to load, so what you see may be out of date.':'You’re offline. Showing what’s saved on this device.';if(!entered){entered=true;enter()}else render()}},10000);
   const fail=()=>{S.note='Lost the connection to your saved data. Changes may not save until you reopen the app.';render()};
+  if(lean()){
+    S.db.doc('profiles/'+S.me).onSnapshot(sn=>{
+      pSelf=sn.exists?cleanProfile(sn.data()):null;mergeProfiles();
+      if(!S.pw&&!dirty.has('profile')){
+        if(pSelf)S.profile=JSON.parse(JSON.stringify(pSelf));
+        else if(!sn.metadata.fromCache&&S.profile&&gotP){S.profile=null;if(S.mode==='app')S.mode='gate'}
+      }
+      if(!sn.metadata.fromCache){gotP=true;go()}
+      if(entered)softRender();
+    },fail);
+    S.db.collection('profiles').where('following','array-contains',S.me).limit(300).onSnapshot(sn=>{
+      const was=pFol;pFol={};sn.docs.forEach(d=>{const p=cleanProfile(d.data());if(d.id!==S.me&&validName(p.username))pFol[d.id]=p});
+      for(const id in was)if(!pFol[id]){delete PX[id];delete pTry[id]}
+      mergeProfiles();if(entered)softRender()},()=>{});
+  }else
   S.db.collection('profiles').onSnapshot(snap=>{
     const m={};snap.docs.forEach(d=>{const p=cleanProfile(d.data());if(d.id===S.me||validName(p.username))m[d.id]=p});S.profiles=m;
     if(!S.pw&&!dirty.has('profile')){
@@ -2377,7 +2430,7 @@ function friendsView(){
 }
 
 function profileHead(p,s,id){
-  return `<div class="card"><div class="ph-head">${avatar(p,84)}<div class="grow"><h2 style="margin:0">@${esc(p.username)}</h2>${roleTag(id)}<p class="mute" style="margin:calc(var(--u)*6) 0 0"><b style="color:var(--ink)">${friendCount(id,p)}</b> friend${friendCount(id,p)===1?'':'s'}</p>${p.bio?`<p style="margin:calc(var(--u)*6) 0 0">${esc(p.bio)}</p>`:''}</div></div>
+  return `<div class="card"><div class="ph-head">${avatar(p,84)}<div class="grow"><h2 style="margin:0">@${esc(p.username)}</h2>${roleTag(id)}<p class="mute" style="margin:calc(var(--u)*6) 0 0"><b style="color:var(--ink)">${friendCount(id,p)}${lean()&&id!==S.me&&(p.following||[]).length>30?'+':''}</b> friend${friendCount(id,p)===1?'':'s'}</p>${p.bio?`<p style="margin:calc(var(--u)*6) 0 0">${esc(p.bio)}</p>`:''}</div></div>
    <div class="row" style="margin-top:calc(var(--u)*14);gap:calc(var(--u)*12)"><b>${lvTxt(s.level)}</b><small class="mute" style="white-space:nowrap">${lvTitle(s.level)}</small><div class="xp grow ${lvCls(s.level)}"><i style="width:${lvlProg(s.xp).pct}%"></i></div><span class="mute">${xpTxt(s.xp)}</span></div>
    <div class="stats"><div><b class="big">${s.count}</b><span>Workouts</span></div><div><div style="display:flex;justify-content:center;align-items:center;gap:calc(var(--u)*2)">${flame(s.streak,22)}<b class="big">${s.streak}</b></div><span>Day streak</span></div><div><b class="big">${s.prs}</b><span>Records</span></div><div><b class="big">${s.vol>=1e5?fmt(fromLb(s.vol)/1000)+'k':fmt(fromLb(s.vol))}</b><span>${unit()} moved</span></div></div></div>`;
 }
@@ -2754,7 +2807,7 @@ function sheetHtml(){
     ${own?`<button class="btn-wide" style="margin-top:calc(var(--u)*8)" data-a="grant" data-id="${esc(S.me)}">Unlock my trophies</button><button class="btn-wide" style="margin-top:calc(var(--u)*8)" data-a="lvl" data-id="${esc(S.me)}">Set my level${S.lvlFix[S.me]?' (set)':''}</button>`:''}
     ${own&&pendingLvls()?`<h3 style="margin:calc(var(--u)*16) 0 calc(var(--u)*8)">Level requests (${pendingLvls()})</h3>`+S.lvlReqs.map(r=>`<div class="card" style="margin:0 0 calc(var(--u)*8)"><b>@${esc(S.profiles[r.uid]?.username||r.uname||'account')}</b> <span class="mute">to level ${+r.level}, asked by @${esc(r.byName||'admin')}</span><p style="margin:calc(var(--u)*6) 0 calc(var(--u)*10)">“${esc(r.reason)}”</p><div class="row"><button class="btn-blue grow" data-a="lvlok" data-id="${esc(r.uid)}">Approve</button><button class="grow" data-a="lvldeny" data-id="${esc(r.uid)}">Decline</button></div></div>`).join(''):''}
     ${own&&pendingBans()?`<h3 style="margin:calc(var(--u)*16) 0 calc(var(--u)*8)">Ban requests (${pendingBans()})</h3>`+S.banReqs.filter(r=>!S.bans.includes(r.uid)).map(r=>`<div class="card" style="margin:0 0 calc(var(--u)*8)"><b>@${esc(S.profiles[r.uid]?.username||r.uname||'account')}</b> <span class="mute">asked by @${esc(r.byName||'admin')}</span><p style="margin:calc(var(--u)*6) 0 calc(var(--u)*10)">“${esc(r.reason)}”</p><div class="row"><button class="btn-red grow" data-a="banok" data-id="${esc(r.uid)}">Approve ban</button><button class="grow" data-a="bandeny" data-id="${esc(r.uid)}">Decline</button></div></div>`).join(''):''}
-    ${own?`<div class="chips" role="group" aria-label="Admin lists" style="margin:calc(var(--u)*16) 0 calc(var(--u)*10)"><button data-a="atab" data-t="acc" aria-pressed="${S.atab!=='ban'}">Accounts (${list.length})</button><button data-a="atab" data-t="ban" aria-pressed="${S.atab==='ban'}">Banned (${S.bans.length})</button></div>`:`<h3 style="margin:calc(var(--u)*16) 0 calc(var(--u)*8)">Accounts (${list.length})</h3>`}
+    ${own?`<div class="chips" role="group" aria-label="Admin lists" style="margin:calc(var(--u)*16) 0 calc(var(--u)*10)"><button data-a="atab" data-t="acc" aria-pressed="${S.atab!=='ban'}">Accounts${lean()?'':` (${list.length})`}</button><button data-a="atab" data-t="ban" aria-pressed="${S.atab==='ban'}">Banned (${S.bans.length})</button></div>`:`<h3 style="margin:calc(var(--u)*16) 0 calc(var(--u)*8)">Accounts${lean()?'':` (${list.length})`}</h3>`}
     ${own&&S.atab==='ban'?(S.bans.length?S.bans.map(id=>{const i=S.bansDoc.info[id]||{},p=S.profiles[id];return `<div class="card" style="margin:0 0 calc(var(--u)*8)"><b>${esc(p?.username?'@'+p.username:i.n?'@'+i.n:'Removed account')}</b><p class="mute" style="margin:calc(var(--u)*4) 0">${esc(banLeft(id))}${i.at?`. Banned ${new Date(i.at).toLocaleDateString()}`:''}</p>${i.why?`<p style="margin:calc(var(--u)*4) 0 calc(var(--u)*8)">“${esc(i.why)}”</p>`:''}<button class="btn-blue" data-a="unban" data-id="${esc(id)}">Unban</button></div>`}).join(''):'<p class="mute">Nobody is banned.</p>'):`<input id="admQ" type="search" placeholder="Search accounts by username" value="${esc(S.aq)}" aria-label="Search accounts" autocapitalize="off" autocomplete="off" style="margin-bottom:calc(var(--u)*10)">
     <div id="admList">${admListHtml()}</div>`}
     ${own?'<div class="row" style="margin-top:calc(var(--u)*14)"><button class="grow" data-a="adminlock">Lock admin tools</button></div>':''}
@@ -2902,6 +2955,7 @@ function render(){
   if(S.mode==='boot'){return}
   if(S.mode==='gate'){applyLook();app.innerHTML=gateView();return}
   if(S.cloud&&S.bans.includes(S.me)){app.innerHTML=gateView();return}
+  setTimeout(fetchWanted,0);if(S.tab==='friends'&&(S.ftab==='people'||S.fq))setTimeout(loadSuggestions,0);if(S.sheet?.k==='admin')setTimeout(loadAccounts,0);if(S.tab==='friends'&&S.fq)findPeople(S.fq);
   const v={home:homeView,train:trainView,explore:exploreView,friends:friendsView}[S.tab]();
   const TABS=[['home','Home'],['train','Train'],['explore','Exercises'],['friends','Friends']],ti=Math.max(0,TABS.findIndex(t=>t[0]===S.tab)),tf=S.navFrom!=null?S.navFrom:ti;S.navFrom=null;
   const nav=`<nav aria-label="Main"><i class="navind${tf!==ti?' mv':''}" aria-hidden="true" style="--i:${ti};--f:${tf}"></i>${TABS.map(([k,l])=>`<button data-tab="${k}" ${S.tab===k?'aria-current="page"':''}>${ico(k)}<span>${l}</span>${k==='friends'&&S.cloud&&reqIn().length?'<span class="dot" aria-label="New friend requests"></span>':''}</button>`).join('')}</nav>`;
@@ -3393,7 +3447,7 @@ function banNow(days){
   S.formErr='';S.sheet={k:'admin'};S.atab='ban';render();toast(days?`Banned for ${days} day${days>1?'s':''}`:'Banned permanently')}
 function adminDelete(id,ban,days,why){
   const p=S.profiles[id];
-  if(!ban){queue('adm'+id,()=>S.db.doc('profiles/'+id).delete());
+  if(!ban){delete PX[id];queue('adm'+id,()=>S.db.doc('profiles/'+id).delete());
     if(okId(p?.photo)&&S.assets)S.assets.delete(p.photo).catch(()=>{})}
   if(ban){const d={ids:[...S.bansDoc.ids,id],until:{...S.bansDoc.until},info:{...S.bansDoc.info}};
     if(days>0)d.until[id]=Date.now()+days*864e5;else delete d.until[id];
@@ -3502,7 +3556,7 @@ document.addEventListener('click',async ev=>{
     if(m[k]&&sv('vibe'))buzz('tap');S.rxPop=m[k]?k+'|'+em:null;saveProfile({reacts:m});setTimeout(()=>{S.rxPop=null},700);S.keepScroll=true;render();break}
   case 'cmts':S.formErr='';S.sheet={k:'cmts',key:b.dataset.k,owner:id};render();break;
   case 'cmtdel':{const cid=b.dataset.k;if(id===S.me){const m={...(S.profile.cmts||{})};delete m[cid];saveProfile({cmts:m});S.keepScroll=true;render();toast('Comment deleted');break}
-    if(!(S.owner&&adminOk()))break;const p=S.profiles[id];if(!p)break;const body=JSON.parse(JSON.stringify(p));if(body.cmts)delete body.cmts[cid];S.profiles[id]=body;queue('admc'+id,()=>S.db.doc('profiles/'+id).set(body));S.keepScroll=true;render();toast('Comment removed');break}
+    if(!(S.owner&&adminOk()))break;const p=S.profiles[id];if(!p)break;const body=JSON.parse(JSON.stringify(p));if(body.cmts)delete body.cmts[cid];S.profiles[id]=body;queue('admc'+id,()=>lean()&&/^[A-Za-z0-9_-]+$/.test(cid)?S.db.doc('profiles/'+id).removeField(['cmts',cid]):S.db.doc('profiles/'+id).set(body));S.keepScroll=true;render();toast('Comment removed');break}
   case 'ssnext':{const e=c?.ex[i];if(!e)break;if(!e.ss&&!c.ex[i+1])break;e.ss=!e.ss;S.ssNew=e.ss?i:null;S.exMenu=null;saveCurrent();S.keepScroll=true;render();toast(e.ss?'Superset made. Tick a set and it jumps to the next one.':'Superset unlinked');break}
   case 'tplsave':if(tplList().length>=10){toast('You can save up to 10 workouts. Delete one in Workouts first.');break}S.formErr='';S.sheet={k:'savetpl',id};render();setTimeout(()=>$('#tplName')?.select(),50);break;
   case 'tpldel':saveSettings({tpls:tplList().filter(t=>t.id!==id)});render();toast('Deleted');break;
@@ -3701,7 +3755,7 @@ S.anim={k:'tick',i,j,all:c.ex[i].sets.every(x=>x.d)};if(sv('vibe'))buzz('tap');
     const keys=Object.keys(m);if(keys.length>300)keys.sort((x,y)=>m[x]-m[y]).slice(0,keys.length-300).forEach(x=>delete m[x]);
     saveProfile({bumps:m});S.keepScroll=true;render();break}
   case 'demofeed':S.demoFeed=!S.demoFeed;S.demoP=null;try{localStorage.setItem('pu_demofeed',S.demoFeed?'1':'0')}catch(_){}S.keepScroll=true;render();toast(S.demoFeed?'Test feed on':'Test feed off');break;
-  case 'viewp':if(String(id).startsWith('demo_')){toast('That’s a test profile.');break}if((blockedMe(id)||S.bans.includes(id))&&!isAdmin()){toast('This account isn’t available.');break}S.sheet={k:'user',id};render();break;
+  case 'viewp':if(String(id).startsWith('demo_')){toast('That’s a test profile.');break}if((blockedMe(id)||S.bans.includes(id))&&!isAdmin()){toast('This account isn’t available.');break}S.sheet={k:'user',id};render();freshProfile(id);break;
   case 'tsort':S.tsort=b.dataset.k;S.keepScroll=true;render();break;
   case 'pickmode':S.pick=!S.pick;S.keepScroll=true;render();break;
   case 'pin':{let p=[...(S.profile.pinned||[])];if(p.includes(id))p=p.filter(x=>x!==id);else{if(p.length>=3){toast('You can pin 3. Unpin one first.');return}p.push(id)}saveProfile({pinned:p});S.keepScroll=true;render();break}
@@ -3725,9 +3779,9 @@ document.addEventListener('input',ev=>{
   if(t.id==='plW'&&S.sheet?.k==='plates'){const sh=S.sheet;sh.w=t.value;plFromTotal(sh,+t.value||0);const o=$('#plOut');if(o)o.innerHTML=plOut(sh);return}
   if(t.id==='libQ'){S.q=t.value;const h=$('#hits'),src=S.src||S.settings.source||'lib';if(h&&libOf(src)){h.innerHTML=hitsHtml(searchLib(S.q,S.muscle,src))}return}
   if(t.id==='aiQ')S.aiQ=t.value;
-  if(t.id==='admQ'){S.aq=t.value;const l=$('#admList');if(l)l.innerHTML=admListHtml();return}
+  if(t.id==='admQ'){S.aq=t.value;clearTimeout(S.at);S.at=setTimeout(()=>findPeople(S.aq),350);const l=$('#admList');if(l)l.innerHTML=admListHtml();return}
   if(t.id==='pickQ'){S.pq=t.value;S.pickN=80;S.aiErr='';const h=$('#pickHits');if(h)h.innerHTML=pickHits();return}
-  if(t.id==='fQ'){S.fq=t.value;clearTimeout(S.ft);S.ft=setTimeout(()=>{const pos=t.selectionStart;render();const n=$('#fQ');if(n){n.focus();n.setSelectionRange(pos,pos)}},250)}
+  if(t.id==='fQ'){S.fq=t.value;clearTimeout(S.ft);S.ft=setTimeout(()=>{if(S.tab!=='friends')return;const pos=t.selectionStart;render();const n=$('#fQ');if(n){n.focus();n.setSelectionRange(pos,pos)}},250)}
 });
 
 document.addEventListener('change',async ev=>{
@@ -3780,7 +3834,7 @@ document.addEventListener('submit',async ev=>{
   if(f.id==='regForm'){
     const n=$('#regName').value.trim(),bio=$('#regBio').value.trim();S.regName=n;S.regBio=bio;
     if(!validName(n)){S.formErr='Use 3–20 letters, numbers or underscores.';return render()}
-    if(S.cloud&&taken(n)){S.formErr='That username is taken. Try another.';return render()}
+    if(S.cloud&&(taken(n)||await takenOnline(n))){S.formErr='That username is taken. Try another.';return render()}
     S.formErr='';
     const pv=readPriv('reg');
     const p={username:n,uname:n.toLowerCase(),bio,color:S.regColor||'red',badge:S.regBadge==='girl'?'girl':'bro',badgeColor:BCOL[S.regBCol]?S.regBCol:(S.regBadge==='girl'?'pink':'grn'),pinned:[],following:[],bumps:{},created:Date.now(),stats:{count:0,streak:0,level:1,xp:0,vol:0,prs:0},recent:[]};
@@ -3849,7 +3903,7 @@ document.addEventListener('submit',async ev=>{
     const m={...S.fixes,[id]:{n,day:dayKey(Date.now()),at:Date.now()}};S.fixes=m;
     queue('fixes',()=>S.db.doc('admin/streaks').set({map:m}));
     if(id===S.me)syncStreak();
-    else if(adminOk()){const p=S.profiles[id];if(p){const body=JSON.parse(JSON.stringify(p));body.stats={...(body.stats||{}),streak:n};queue('adm'+id,()=>S.db.doc('profiles/'+id).set(body))}}
+    else if(adminOk()){const p=S.profiles[id];if(p){const body=JSON.parse(JSON.stringify(p));body.stats={...(body.stats||{}),streak:n};if(lean())p.stats=body.stats;queue('adm'+id,()=>lean()?S.db.doc('profiles/'+id).update({'stats.streak':n}):S.db.doc('profiles/'+id).set(body))}}
     S.sheet={k:'admin'};render();toast(`Streak set to ${n} days`);return;
   }
   if(f.id==='tForm'){
@@ -3870,7 +3924,7 @@ document.addEventListener('submit',async ev=>{
   if(f.id==='editForm'){
     const n=$('#edName').value.trim();
     if(!validName(n)){S.formErr='Use 3–20 letters, numbers or underscores.';return render()}
-    if(S.cloud&&taken(n)){S.formErr='That username is taken.';return render()}
+    if(S.cloud&&(taken(n)||(n.toLowerCase()!==S.profile.uname&&await takenOnline(n)))){S.formErr='That username is taken.';return render()}
     const pv=readPriv('ed');
     const mode=badgeMode(),patch={username:n,uname:n.toLowerCase(),bio:$('#edBio').value.trim().slice(0,120),color:S.edColor||S.profile.color};
     const gym=S.edBadge==='bro'||S.edBadge==='girl';

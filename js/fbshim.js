@@ -25,13 +25,17 @@ const docApi=path=>{const r=fs.doc(path);return {
   get:()=>wrapP(r.get()),
   set:d=>wrapP(r.set(d)),
   update:d=>wrapP(r.update(d)),
+  removeField:path=>wrapP(r.update(new firebase.firestore.FieldPath(...path),firebase.firestore.FieldValue.delete())),
   delete:()=>wrapP(r.delete()),
   onSnapshot:(next,err)=>watch(r,next,err),
   collection:p=>colApi(path+'/'+p)}};
-const colApi=path=>{const c=fs.collection(path);return {
+const colApi=(path,q)=>{const c=fs.collection(path),r=q||c,fld=f=>f==='__name__'?firebase.firestore.FieldPath.documentId():f;return {
   path,doc:id=>docApi(path+'/'+(id||c.doc().id)),
-  get:()=>wrapP(c.get()),
-  onSnapshot:(next,err)=>watch(c,next,err)}};
+  where:(f,op,v)=>colApi(path,r.where(fld(f),op,v)),
+  orderBy:(f,d)=>colApi(path,r.orderBy(fld(f),d||'asc')),
+  limit:n=>colApi(path,r.limit(n)),
+  get:()=>wrapP(r.get()),
+  onSnapshot:(next,err)=>watch(r,next,err)}};
 const db={doc:docApi,collection:colApi};
 let ownerP=null;
 const isOwner=()=>{if(!auth.currentUser)return Promise.resolve(false);
