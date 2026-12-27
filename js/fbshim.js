@@ -61,7 +61,7 @@ function screen(){
   const app=$('#app');
   if(mode==='verify'){
     const u=auth.currentUser;
-    app.innerHTML=`<div class="gate"><div class="top pad"><h1>Plate Up</h1><p class="mute">Check your email</p></div><div class="pad"><div class="card">
+    app.innerHTML=`<div class="gate"><div class="top pad">${window.PU_LOGO||""}<h1>Plate Up</h1><p class="mute">Check your email</p></div><div class="pad"><div class="card">
       <h2>Verify your email</h2><p class="mute">We sent a link to ${esc(u&&u.email)}. Tap it, then come back and tap Continue. Check spam if you don’t see it.</p>
       <div class="err" role="alert">${esc(err)}</div><p class="mute" role="status">${esc(info)}</p>
       <button class="btn-red btn-wide" id="vDone">I verified it, continue</button>
@@ -73,7 +73,7 @@ function screen(){
     return;
   }
   const su=mode==='signup',fp=mode==='forgot';
-  app.innerHTML=`<div class="gate"><div class="top pad"><h1>Plate Up</h1><p class="mute">Log every set. Load the bar. Beat your friends.</p></div><div class="pad">
+  app.innerHTML=`<div class="gate"><div class="top pad">${window.PU_LOGO||""}<h1>Plate Up</h1><p class="mute">Log every set. Load the bar. Beat your friends.</p></div><div class="pad">
   <form class="card" id="authForm" novalidate>
     <h2>${fp?'Reset your password':su?'Create your account':'Log in'}</h2>
     <label for="aEmail">Email</label><input id="aEmail" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" value="${esc(window.__aEmail||'')}">
