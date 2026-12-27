@@ -22,7 +22,7 @@ Plate Up is a free workout tracker that runs on any phone. Log your lifts set by
 
 **Exercises**
 - Big exercise library with search and filters
-- 129 animated demos showing how each lift is done
+- 130 exercises shown in 3D, with the working muscles lit up
 - Exercise info pages with your PRs, estimated 1-rep max and progress charts
 
 **Progress**
